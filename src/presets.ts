@@ -1,6 +1,6 @@
-import { ParticleCanvasOptions } from './types';
+import { ParticleCanvasOptions, ParticlePreset } from './types';
 
-export const presets: { [key: string]: ParticleCanvasOptions } = {
+export const presets: Record<ParticlePreset, ParticleCanvasOptions> = {
   fireworks: {
     particleGap: 2,
     mouseForce: 60,

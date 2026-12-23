@@ -1,19 +1,21 @@
-import { Particle, Origin } from './types';
-import { ParticleCanvasOptions } from './types';
+import {
+  Origin,
+  Particle,
+  ParticleFilter,
+  ResolvedParticleOptions,
+} from './types';
 
 export function updateParticle(
   particle: Particle,
   origin: Origin,
-  config: ParticleCanvasOptions,
+  config: ResolvedParticleOptions,
   mouse: { x: number; y: number; active: boolean },
   vortex: { x: number; y: number; active: boolean },
   speed: number,
   gravityFactor: number
 ) {
-  const dx =
-    origin.x - particle.x + (Math.random() - 0.5) * (config.noise as number);
-  const dy =
-    origin.y - particle.y + (Math.random() - 0.5) * (config.noise as number);
+  const dx = origin.x - particle.x + (Math.random() - 0.5) * config.noise;
+  const dy = origin.y - particle.y + (Math.random() - 0.5) * config.noise;
   const distance = Math.sqrt(dx * dx + dy * dy);
 
   let force;
@@ -30,16 +32,8 @@ export function updateParticle(
 
   if (mouse.active) {
     if (config.vortexMode) {
-      const vdx = particle.x - vortex.x;
-      const vdy = particle.y - vortex.y;
-      const vdist = Math.sqrt(vdx * vdx + vdy * vdy);
-      if (vdist > 0) {
-        const angle = Math.atan2(vdy, vdx);
-        const force = 1 / vdist;
-        particle.vx += Math.cos(angle + Math.PI / 2) * force;
-        particle.vy += Math.sin(angle + Math.PI / 2) * force;
-        particle.vx -= (vdx / vdist) * force * 0.1;
-        particle.vy -= (vdy / vdist) * force * 0.1;
+      if (vortex.active) {
+        applyVortexForce(particle, vortex);
       }
     } else {
       const mdx = particle.x - mouse.x;
@@ -47,7 +41,7 @@ export function updateParticle(
       const mdist = Math.sqrt(mdx * mdx + mdy * mdy);
 
       if (mdist > 0) {
-        const mforce = (config.mouseForce as number) / mdist;
+        const mforce = config.mouseForce / mdist;
         particle.vx += (mdx / mdist) * mforce * speed;
         particle.vy += (mdy / mdist) * mforce * speed;
       }
@@ -78,76 +72,48 @@ export function updateParticle(
   }
 }
 
-/**
- * Calculate luminance of a color to determine if it's light or dark
- */
-function getLuminance(r: number, g: number, b: number): number {
-  // Convert RGB to relative luminance using sRGB formula
-  const rsRGB = r / 255;
-  const gsRGB = g / 255;
-  const bsRGB = b / 255;
+function applyVortexForce(
+  particle: Particle,
+  vortex: { x: number; y: number }
+) {
+  const dx = particle.x - vortex.x;
+  const dy = particle.y - vortex.y;
+  const distance = Math.sqrt(dx * dx + dy * dy);
+  if (distance === 0) return;
 
-  const rLinear = rsRGB <= 0.03928 ? rsRGB / 12.92 : Math.pow((rsRGB + 0.055) / 1.055, 2.4);
-  const gLinear = gsRGB <= 0.03928 ? gsRGB / 12.92 : Math.pow((gsRGB + 0.055) / 1.055, 2.4);
-  const bLinear = bsRGB <= 0.03928 ? bsRGB / 12.92 : Math.pow((bsRGB + 0.055) / 1.055, 2.4);
-
-  return 0.2126 * rLinear + 0.7152 * gLinear + 0.0722 * bLinear;
+  const angle = Math.atan2(dy, dx);
+  const force = 1 / distance;
+  particle.vx += Math.cos(angle + Math.PI / 2) * force;
+  particle.vy += Math.sin(angle + Math.PI / 2) * force;
+  particle.vx -= (dx / distance) * force * 0.1;
+  particle.vy -= (dy / distance) * force * 0.1;
 }
 
-/**
- * Enhance color contrast for better visibility
- */
-function enhanceContrast(color: [number, number, number, number]): [number, number, number, number] {
-  const [r, g, b, a] = color;
-  const luminance = getLuminance(r, g, b);
-  
-  // If the color is too light (luminance > 0.8), darken it
-  if (luminance > 0.8) {
-    const factor = 0.3; // Darken by 70%
-    return [
-      Math.round(r * factor),
-      Math.round(g * factor),
-      Math.round(b * factor),
-      a
-    ];
-  }
-  
-  // If the color is too dark (luminance < 0.2), lighten it slightly
-  if (luminance < 0.2) {
-    const factor = 1.5; // Lighten by 50%
-    return [
-      Math.min(255, Math.round(r * factor)),
-      Math.min(255, Math.round(g * factor)),
-      Math.min(255, Math.round(b * factor)),
-      a
-    ];
-  }
-  
-  // Color has good contrast, return as is
-  return color;
+/** The CSS color of a particle, after filter, hue and brightness. */
+export function particleColor(
+  origin: Origin,
+  config: ResolvedParticleOptions
+): string {
+  const [red, green, blue, alpha] = applyFilter(
+    origin.color,
+    config.filter,
+    config.hueRotation,
+    config.brightness
+  );
+  return `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
 }
 
 export function drawParticle(
   particle: Particle,
-  origin: Origin,
+  color: string,
   ctx: CanvasRenderingContext2D,
-  config: ParticleCanvasOptions
+  config: ResolvedParticleOptions
 ) {
-  const filteredColor = applyFilter(
-    origin.color,
-    config.filter as 'none' | 'grayscale' | 'sepia' | 'invert',
-    config.hueRotation as number,
-    config.brightness as number // This is the new line you need to add
-  );
-  
-  // Enhance contrast for better visibility in light mode
-  const enhancedColor = enhanceContrast(filteredColor);
-  
-  ctx.fillStyle = `rgba(${enhancedColor[0]}, ${enhancedColor[1]}, ${enhancedColor[2]}, ${enhancedColor[3] / 255})`;
+  ctx.fillStyle = color;
 
   const x = Math.floor(particle.x);
   const y = Math.floor(particle.y);
-  const size = (config.particleGap as number) / 2;
+  const size = config.particleGap / 2;
 
   // Check if particleShape is a function
   // Then handle custom shapes
@@ -226,9 +192,9 @@ export function drawParticle(
 
 export function applyFilter(
   color: [number, number, number, number],
-  filter: 'none' | 'grayscale' | 'sepia' | 'invert',
+  filter: ParticleFilter,
   hueRotation: number,
-  brightness: number // The new brightness parameter is added here
+  brightness: number
 ): [number, number, number, number] {
   let red = color[0];
   let green = color[1];
@@ -320,7 +286,6 @@ export function applyFilter(
     blue = Math.round(blue * 255);
   }
 
-  // This is the new block that applies the brightness correction
   if (brightness !== 1) {
     red = Math.min(255, red * brightness);
     green = Math.min(255, green * brightness);
@@ -334,7 +299,7 @@ export function applyClickForce(
   particles: Particle[],
   clickX: number,
   clickY: number,
-  config: ParticleCanvasOptions
+  config: ResolvedParticleOptions
 ) {
   for (let i = 0; i < particles.length; i++) {
     const particle = particles[i];
@@ -343,7 +308,7 @@ export function applyClickForce(
     const distance = Math.sqrt(dx * dx + dy * dy);
 
     if (distance > 0) {
-      const force = (config.clickStrength as number) / (distance + 1);
+      const force = config.clickStrength / (distance + 1);
       particle.vx += (dx / distance) * force * 0.1;
       particle.vy += (dy / distance) * force * 0.1;
     }

@@ -1,31 +1,56 @@
-export function parseValue(value: string | number) {
-  if (typeof value === 'string') {
-    const match = value.match(/^(\d+)(px|vw|vh|%)$/);
-    if (match) {
-      return { value: parseInt(match[1]), unit: match[2] };
-    }
+type Unit = 'px' | 'vw' | 'vh' | 'rem' | '%';
+
+export function parseValue(
+  value: string | number
+): { value: number; unit: Unit } | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? { value, unit: 'px' } : null;
   }
-  return { value: value as number, unit: 'px' };
+  const match = value.trim().match(/^(\d+\.?\d*|\.\d+)(px|vw|vh|rem|%)?$/);
+  if (!match) return null;
+  return { value: parseFloat(match[1]), unit: (match[2] ?? 'px') as Unit };
 }
 
-export function convertToPx(value: string | number, container: HTMLElement) {
-  const { value: parsedValue, unit } = parseValue(value);
-  if (unit === 'vw') {
-    return (parsedValue / 100) * window.innerWidth;
-  } else if (unit === 'vh') {
-    return (parsedValue / 100) * window.innerHeight;
-  } else if (unit === '%') {
-    return (parsedValue / 100) * container.clientWidth;
+/**
+ * Converts a size option to whole pixels. `containerSize` is what `%` is
+ * relative to. Sizes that can't be used fall back to `fallback`.
+ */
+export function convertToPx(
+  value: string | number,
+  containerSize: number,
+  fallback: number
+): number {
+  const parsed = parseValue(value);
+  if (!parsed) {
+    console.warn(`Unsupported size "${value}", using ${fallback}px`);
+    return fallback;
   }
-  return parsedValue;
+
+  const px = Math.floor(toPixels(parsed.value, parsed.unit, containerSize));
+  return px >= 1 ? px : fallback;
 }
 
-export function debounce<T extends (...args: any[]) => void>(fn: T, wait = 200) {
+function toPixels(value: number, unit: Unit, containerSize: number): number {
+  switch (unit) {
+    case 'vw':
+      return (value / 100) * window.innerWidth;
+    case 'vh':
+      return (value / 100) * window.innerHeight;
+    case '%':
+      return (value / 100) * containerSize;
+    case 'rem':
+      return (
+        value * parseFloat(getComputedStyle(document.documentElement).fontSize)
+      );
+    default:
+      return value;
+  }
+}
+
+export function debounce(fn: () => void, wait = 200) {
   let timeout: number | undefined;
-  return (...args: Parameters<T>) => {
-    if (timeout !== undefined) {
-      window.clearTimeout(timeout);
-    }
-    timeout = window.setTimeout(() => fn(...args), wait);
+  return () => {
+    window.clearTimeout(timeout);
+    timeout = window.setTimeout(fn, wait);
   };
 }

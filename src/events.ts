@@ -1,5 +1,5 @@
 import { ParticleCanvas } from './index';
-import { parseValue, debounce } from './utils';
+import { debounce } from './utils';
 import { applyClickForce } from './particle';
 
 const eventHandlers = new WeakMap<
@@ -20,7 +20,7 @@ export function setupEventListeners(
     mousemove: (e: MouseEvent) => onMouseMove(e, instance),
     mouseleave: () => onMouseLeave(instance),
     click: (e: MouseEvent) => onClick(e, instance),
-    resize: debounce(() => onResize(instance), 300),
+    resize: debounce(() => instance.resize(), 300),
   };
 
   eventHandlers.set(instance, handlers);
@@ -79,15 +79,5 @@ function onClick(e: MouseEvent, instance: ParticleCanvas) {
       clickY,
       instance.getConfig()
     );
-  }
-}
-
-function onResize(instance: ParticleCanvas) {
-  const config = instance.getConfig();
-  const width = parseValue(config.width as string);
-  const height = parseValue(config.height as string);
-
-  if (width.unit !== 'px' || height.unit !== 'px') {
-    instance.updateConfig({});
   }
 }

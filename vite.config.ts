@@ -1,20 +1,22 @@
-import { defineConfig } from 'vite';
-import path from 'path';
+import { defineConfig } from 'vitest/config';
+
+const extensions: Record<string, string> = {
+  es: 'es.js',
+  umd: 'umd.js',
+  cjs: 'cjs',
+};
 
 export default defineConfig({
   build: {
     lib: {
-      entry: path.resolve(__dirname, 'src/index.ts'),
-      name: 'DiscordWebhookLibrary',
-      fileName: (format) => `package-particlefx.${format}.js`,
+      entry: 'src/index.ts',
+      // Global used when the package is loaded with a <script> tag
+      name: 'ParticleFX',
+      formats: ['es', 'umd', 'cjs'],
+      fileName: (format) => `particlefx.${extensions[format]}`,
     },
-    rollupOptions: {
-      external: ['node-fetch'], // Externalize dependencies that shouldn't be bundled
-      output: {
-        globals: {
-          'node-fetch': 'fetch',
-        },
-      },
-    },
+  },
+  test: {
+    include: ['tests/unit/**/*.test.ts'],
   },
 });
