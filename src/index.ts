@@ -1,11 +1,25 @@
 import { presets } from './presets';
 import { createDefaultImage } from './image';
-import { ParticleCanvasOptions, Particle, Origin } from './types';
-import { convertToPx } from './utils';
-import { updateParticle, drawParticle } from './particle';
-import { createCanvas } from './canvas';
+import {
+  Origin,
+  Particle,
+  ParticleCanvasOptions,
+  ResolvedParticleOptions,
+} from './types';
+import { drawParticle, particleColor, updateParticle } from './particle';
+import { createCanvas, resizeCanvas } from './canvas';
 import { setupEventListeners, removeEventListeners } from './events';
-import { createConfig } from './config';
+import { applyOptions, createConfig } from './config';
+
+export { presets };
+export type {
+  Particle,
+  ParticleCanvasOptions,
+  ParticleFilter,
+  ParticlePreset,
+  ParticleShape,
+  ResolvedParticleOptions,
+} from './types';
 
 export class ParticleCanvas {
   private container: HTMLElement;
@@ -13,11 +27,15 @@ export class ParticleCanvas {
   private ctx: CanvasRenderingContext2D | null = null;
   private particles: Particle[] = [];
   private origins: Origin[] = [];
+  private colors: string[] = [];
   public mouse = { x: 0, y: 0, active: false };
   public vortex = { x: 0, y: 0, active: false };
   private animationId: number | null = null;
   private img = new Image();
-  private config: ParticleCanvasOptions;
+  private imageReady = false;
+  private paused = false;
+  private destroyed = false;
+  private config: ResolvedParticleOptions;
   private speed = 0;
   private gravityFactor = 0;
 
@@ -39,95 +57,92 @@ export class ParticleCanvas {
   }
 
   private loadImage() {
+    this.imageReady = false;
     this.img.crossOrigin = 'Anonymous';
     this.img.onload = () => {
+      this.imageReady = true;
       this.initParticles();
-      this.startAnimation();
+      if (!this.paused) this.startAnimation();
     };
     this.img.onerror = () => {
       console.warn('Failed to load image, using default');
+      this.img.onerror = null;
       this.img.src = createDefaultImage();
     };
-    this.img.src = this.config.imageSrc as string;
+    this.img.src = this.config.imageSrc;
   }
 
-   private initParticles() {
-  if (!this.canvas || !this.ctx) return;
+  private initParticles() {
+    if (!this.canvas || !this.imageReady) return;
 
-  this.particles = [];
-  this.origins = [];
+    this.origins = this.sampleImage(this.canvas.width, this.canvas.height);
+    this.updateColors();
+    // While paused nothing moves particles into place, so start them there.
+    const scatter = this.paused ? 0 : 100;
+    this.particles = this.origins.map((origin) => ({
+      x: origin.x + (Math.random() - 0.5) * scatter,
+      y: origin.y + (Math.random() - 0.5) * scatter,
+      vx: (Math.random() - 0.5) * 2,
+      vy: (Math.random() - 0.5) * 2,
+      targetX: origin.x,
+      targetY: origin.y,
+      isDead: false,
+    }));
 
-  const tempCanvas = document.createElement('canvas');
-  const tempCtx = tempCanvas.getContext('2d');
-  if (!tempCtx) return;
+    this.speed = Math.log(Math.max(2, this.particles.length)) / 10;
+    this.updateGravityFactor();
+    this.renderIfPaused();
+  }
 
-  tempCanvas.width = this.canvas.width;
-  tempCanvas.height = this.canvas.height;
-  tempCtx.drawImage(this.img, 0, 0, this.canvas.width, this.canvas.height);
+  private sampleImage(width: number, height: number): Origin[] {
+    const tempCanvas = document.createElement('canvas');
+    tempCanvas.width = width;
+    tempCanvas.height = height;
+    const tempCtx = tempCanvas.getContext('2d');
+    if (!tempCtx) return [];
 
-  const imageData = tempCtx.getImageData(
-    0,
-    0,
-    this.canvas.width,
-    this.canvas.height
-  );
-  const data = imageData.data;
+    tempCtx.drawImage(this.img, 0, 0, width, height);
+    const { data } = tempCtx.getImageData(0, 0, width, height);
 
-  const potentialOrigins: Origin[] = [];
-  for (
-    let y = 0;
-    y < this.canvas.height;
-    y += this.config.particleGap as number
-  ) {
-    for (
-      let x = 0;
-      x < this.canvas.width;
-      x += this.config.particleGap as number
-    ) {
-      const index = (x + y * this.canvas.width) * 4;
-      const alpha = data[index + 3];
-
-      if (alpha > 0) {
-        potentialOrigins.push({
-          x: x,
-          y: y,
-          color: [data[index], data[index + 1], data[index + 2], alpha],
-        });
+    const { particleGap, maxParticles } = this.config;
+    const origins: Origin[] = [];
+    for (let y = 0; y < height; y += particleGap) {
+      for (let x = 0; x < width; x += particleGap) {
+        // The gap can be fractional, but pixels are whole
+        const index = (Math.floor(x) + Math.floor(y) * width) * 4;
+        const alpha = data[index + 3];
+        if (alpha > 0) {
+          origins.push({
+            x,
+            y,
+            color: [data[index], data[index + 1], data[index + 2], alpha],
+          });
+        }
       }
     }
-  }
 
-  let finalOrigins = potentialOrigins;
-  const maxParticles = this.config.maxParticles as number;
+    if (origins.length <= maxParticles) return origins;
 
-  if (potentialOrigins.length > maxParticles) {
-    // Shuffle the array to get a random sample
-    for (let i = potentialOrigins.length - 1; i > 0; i--) {
+    // Shuffle to keep an even random sample
+    for (let i = origins.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
-      [potentialOrigins[i], potentialOrigins[j]] = [
-        potentialOrigins[j],
-        potentialOrigins[i],
-      ];
+      [origins[i], origins[j]] = [origins[j], origins[i]];
     }
-    finalOrigins = potentialOrigins.slice(0, maxParticles);
+    return origins.slice(0, maxParticles);
   }
-  
-  this.origins = finalOrigins;
-  this.particles = this.origins.map(origin => ({
-    x: origin.x + (Math.random() - 0.5) * 100,
-    y: origin.y + (Math.random() - 0.5) * 100,
-    vx: (Math.random() - 0.5) * 2,
-    vy: (Math.random() - 0.5) * 2,
-    targetX: origin.x,
-    targetY: origin.y,
-    isDead: false,
-  }));
 
-  this.speed = Math.log(this.particles.length) / 10;
-  this.gravityFactor = 1 - (this.config.gravity as number) * this.speed;
-}
+  /** Colors only depend on the options, so they aren't worked out per frame. */
+  private updateColors() {
+    this.colors = this.origins.map((origin) =>
+      particleColor(origin, this.config)
+    );
+  }
 
-  private animate = () => {
+  private updateGravityFactor() {
+    this.gravityFactor = Math.max(0, 1 - this.config.gravity * this.speed);
+  }
+
+  private render(move: boolean) {
     if (!this.ctx || !this.canvas) return;
 
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -138,30 +153,45 @@ export class ParticleCanvas {
 
       if (particle.isDead) continue;
 
-      updateParticle(
-        particle,
-        origin,
-        this.config,
-        this.mouse,
-        this.vortex,
-        this.speed,
-        this.gravityFactor
-      );
-      drawParticle(particle, origin, this.ctx, this.config);
+      if (move) {
+        updateParticle(
+          particle,
+          origin,
+          this.config,
+          this.mouse,
+          this.vortex,
+          this.speed,
+          this.gravityFactor
+        );
+      }
+      drawParticle(particle, this.colors[i], this.ctx, this.config);
     }
+  }
 
+  private renderIfPaused() {
+    if (this.paused) this.render(false);
+  }
+
+  private animate = () => {
+    this.render(true);
     this.animationId = requestAnimationFrame(this.animate);
   };
 
   public startAnimation() {
-    if (this.animationId) {
-      cancelAnimationFrame(this.animationId);
-    }
+    if (this.destroyed) return;
+    this.paused = false;
+    this.cancelFrame();
     this.animate();
   }
 
+  /** Stops the animation until `startAnimation()`, even if the image changes. */
   public stopAnimation() {
-    if (this.animationId) {
+    this.paused = true;
+    this.cancelFrame();
+  }
+
+  private cancelFrame() {
+    if (this.animationId !== null) {
       cancelAnimationFrame(this.animationId);
       this.animationId = null;
     }
@@ -198,42 +228,47 @@ export class ParticleCanvas {
   }
 
   public updateConfig(newOptions: Partial<ParticleCanvasOptions>) {
-    this.config = { ...this.config, ...newOptions };
+    if (this.destroyed || !this.canvas) return;
 
-    if (newOptions.gravity !== undefined) {
-      this.gravityFactor = 1 - (this.config.gravity as number) * this.speed;
-    }
+    const previous = this.config;
+    this.config = applyOptions(previous, newOptions);
+    this.updateGravityFactor();
 
-    if (newOptions.imageSrc !== undefined) {
+    const resized = resizeCanvas(this.canvas, this.config, this.container);
+
+    if (this.config.imageSrc !== previous.imageSrc) {
       this.loadImage();
-    }
-
-    if (newOptions.particleGap !== undefined) {
+    } else if (
+      resized ||
+      this.config.particleGap !== previous.particleGap ||
+      this.config.maxParticles !== previous.maxParticles
+    ) {
       this.initParticles();
-    }
-
-    if (newOptions.width !== undefined || newOptions.height !== undefined) {
-      if (!this.canvas) return;
-      this.canvas.width = convertToPx(
-        this.config.width as number,
-        this.container
-      );
-      this.canvas.height = convertToPx(
-        this.config.height as number,
-        this.container
-      );
-      this.initParticles();
+    } else {
+      this.updateColors();
+      this.renderIfPaused();
     }
   }
 
+  /** Recalculates sizes such as `100%` or `50vw`. Runs on window resize. */
+  public resize() {
+    this.updateConfig({});
+  }
+
   public destroy() {
-    this.stopAnimation();
-    if (this.canvas && this.canvas.parentNode) {
+    this.destroyed = true;
+    this.cancelFrame();
+    this.img.onload = null;
+    this.img.onerror = null;
+    if (this.canvas) {
       removeEventListeners(this, this.canvas);
-      this.canvas.parentNode.removeChild(this.canvas);
+      this.canvas.remove();
+      this.canvas = null;
+      this.ctx = null;
     }
     this.particles = [];
     this.origins = [];
+    this.colors = [];
   }
 
   public getParticleCount(): number {
@@ -244,7 +279,7 @@ export class ParticleCanvas {
     return this.particles;
   }
 
-  public getConfig(): ParticleCanvasOptions {
+  public getConfig(): ResolvedParticleOptions {
     return { ...this.config };
   }
 }

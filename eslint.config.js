@@ -4,7 +4,7 @@ import prettier from 'eslint-plugin-prettier';
 
 export default tseslint.config(
   {
-    ignores: ['dist', 'node_modules', 'eslint.config.js', 'vite.config.ts'],
+    ignores: ['dist', 'node_modules', '*.config.js', '*.config.ts'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
@@ -28,5 +28,9 @@ export default tseslint.config(
       'prefer-const': 'warn',
       '@typescript-eslint/no-explicit-any': 'warn',
     },
+  },
+  {
+    files: ['tests/**/*.ts'],
+    rules: { '@typescript-eslint/no-explicit-any': 'off' },
   }
 );
